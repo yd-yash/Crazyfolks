@@ -1,0 +1,7 @@
+Flight 'mission': 300 samples over 15.0 s
+  closest approach (real)   0.712 m   (planned 0.723 m)
+  largest tracking error    0.374 m   (drone 1); mean 0.091 m
+  height                    0.46 - 0.56 m
+  final cable error (real)  0.029 m
+  max lag during the carry  0.333 m
+  final distance to B       0.010 m
