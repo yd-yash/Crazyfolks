@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Buttons and Threads</title>
+<meta name="claude:search" content="A classroom activity page for random networks: buttons scattered on a table get tied together by random threads, and the biggest cluster turns red as it grows. Each refresh gives a different network size N between 200 and 2000. Students add threads, watch a chart of cluster share against link probability p, and press a button when the giant component takes off. A view switch redraws the buttons as a spring layout, and a second switch colours the 2nd and 3rd biggest clusters orange and green. An Erdős–Rényi percolation simulation.">
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400..800&family=Public+Sans:wght@400;600;700&display=swap">
+<style>
+/* VOICE: a one-task student page; nothing beyond what Activity 1 needs.
+   IDEA: buttons on a table, threads tied between random pairs; the biggest cluster turns red.
+   COLOUR and TYPE: the L2 "transit map" theme (cool paper, navy ink, red = random networks), Overpass + Public Sans.
+   LAYOUT: table left, controls right; stacks on phones. Single light theme by design, to match the lecture. */
+:root {
+  --paper: #F7F8FA; --paper2: #E9EDF3; --card: #FCFCFD; --ink: #14213D; --text: #3E4A5C; --muted: #5B6577;
+  --line: #D3D9E2; --red: #D1293D; --redtext: #C0243A; --amber: #E8A317;
+  --display: 'Overpass', 'Helvetica Neue', Arial, sans-serif; --body: 'Public Sans', 'Segoe UI', system-ui, sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--paper); color: var(--text); font-family: var(--body); font-size: 16px; line-height: 1.45; overflow-x: clip; }
+.strip { height: 10px; background: var(--red); }
+.wrap { max-width: 1240px; margin: 0 auto; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 28px max(16px, env(safe-area-inset-left, 0px)); }
+.eyebrow { font-family: var(--display); font-weight: 800; font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--redtext); margin: 0; }
+h1 { font-family: var(--display); font-weight: 800; color: var(--ink); font-size: clamp(26px, 4vw, 34px); line-height: 1.05; margin: 2px 0 6px; }
+.intro { margin: 0 0 14px; max-width: 70ch; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.table { position: relative; aspect-ratio: 1; max-height: calc(100vh - 150px); width: 100%; margin-inline: auto; }
+canvas { display: block; width: 100%; height: 100%; background: var(--card); border: 2px solid var(--line); border-radius: 12px; }
+.table canvas { position: absolute; inset: 0; }
+.rail { display: flex; flex-direction: column; gap: 14px; }
+.box { background: var(--card); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.label { font-family: var(--display); font-weight: 800; color: var(--ink); font-size: 15px; margin: 0; }
+.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+button { font-family: var(--display); font-weight: 700; font-size: 16px; color: var(--ink); background: var(--card); border: 2px solid var(--line); border-radius: 10px; padding: 9px 12px 7px; cursor: pointer; min-height: 44px; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed=true] { background: var(--ink); color: #fff; border-color: var(--ink); }
+button.go { background: var(--red); border-color: var(--red); color: #fff; font-size: 20px; padding: 12px 16px 10px; width: 100%; }
+button:disabled { opacity: .45; cursor: default; }
+button:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+.read { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; margin: 0; font-variant-numeric: tabular-nums; }
+.read dt { color: var(--muted); }
+.read dd { margin: 0; font-family: var(--display); font-weight: 800; color: var(--ink); font-size: 20px; text-align: right; }
+.chart { position: relative; height: 180px; }
+.chart canvas { position: absolute; inset: 0; }
+[hidden] { display: none !important; }
+.result { border-color: var(--red); background: #FDF2F3; }
+.result p { margin: 0; }
+.say { font-family: var(--display); font-weight: 800; color: var(--ink); font-size: 24px; line-height: 1.2; }
+.note { color: var(--muted); font-size: 14px; margin: 0; }
+.vrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.vseg { display: inline-flex; border: 2px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--card); }
+.vseg button { border: 0; border-radius: 0; min-height: 40px; padding: 8px 16px 6px; }
+.vseg button + button { border-left: 2px solid var(--line); }
+.dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 7px; vertical-align: 0; }
+.read .more[hidden] { display: none; }
+.head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 10px 18px; }
+.nbadge { display: flex; align-items: center; gap: 12px; background: var(--ink); color: #fff; border-radius: 12px; padding: 8px 10px 8px 16px; margin-bottom: 14px; }
+.nbadge span { font-family: var(--display); font-weight: 800; font-size: clamp(22px, 3.4vw, 30px); font-variant-numeric: tabular-nums; line-height: 1; padding-top: 3px; }
+.nbadge small { display: block; font-family: var(--body); font-weight: 600; font-size: 12px; letter-spacing: 1px; text-transform: uppercase; opacity: .75; }
+.nbadge button { background: #fff; border-color: #fff; color: var(--ink); white-space: nowrap; }
+.nbadge button:hover { border-color: var(--amber); }
+@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } .table { max-height: none; } }
+</style>
+</head>
+<body>
+<div class="strip"></div>
+<div class="wrap">
+  <p class="eyebrow">COLD’26 · Lecture 2 · Activity 1</p>
+  <div class="head">
+    <div>
+      <h1>Buttons and threads</h1>
+      <p class="intro">Each dot is a button. Each thread ties two random buttons together. Watch the biggest cluster, in red. When it suddenly grows, press <b>It took off!</b></p>
+    </div>
+    <div class="nbadge" aria-live="polite"><div><small>Your network</small><span id="nTop">N = 0</span></div><button id="newNet">↻ New network</button></div>
+  </div>
+  <div class="grid">
+    <div class="table"><canvas id="cv" aria-label="Buttons on a table; the largest cluster of tied buttons is red. Hover over a button to show its neighbours."></canvas></div>
+    <div class="rail">
+      <div class="vrow"><span class="label" id="vLab">View</span>
+        <div class="vseg" role="group" aria-labelledby="vLab"><button id="vTable" aria-pressed="true">Table</button><button id="vSpring" aria-pressed="false">Springs</button></div></div>
+      <div class="vrow"><span class="label" id="cLab">2nd &amp; 3rd clusters</span>
+        <div class="vseg" role="group" aria-labelledby="cLab"><button id="cOff" aria-pressed="true">Off</button><button id="cOn" aria-pressed="false">Colour</button></div></div>
+      <div class="box">
+        <p class="label">1 · Tie threads</p>
+        <div class="btns"><button id="add1">+1</button><button id="add10">+10</button><button id="add100">+100</button><button id="auto" aria-pressed="false">Auto ▶</button></div>
+        <dl class="read">
+          <dt>Threads L</dt><dd id="rL">0</dd>
+          <dt>Link probability p = L ÷ [N(N−1)/2]</dt><dd id="rK">0</dd>
+          <dt><span class="dot more" hidden style="background:#D1293D"></span>Biggest cluster</dt><dd id="rS">1 · 0%</dd>
+          <dt class="more" hidden><span class="dot" style="background:#EE8A2D"></span>2nd biggest</dt><dd class="more" hidden id="r2">–</dd>
+          <dt class="more" hidden><span class="dot" style="background:#2E9E6B"></span>3rd biggest</dt><dd class="more" hidden id="r3">–</dd>
+        </dl>
+        <div class="chart"><canvas id="pl" aria-label="Share of buttons in the biggest cluster against link probability p"></canvas></div>
+      </div>
+      <button class="go" id="took">It took off!</button>
+      <div class="box result" id="res" hidden aria-live="polite">
+        <p class="label">2 · Call this out</p>
+        <p class="say" id="say"></p>
+        <p class="note">Pressed too early or too late? Press again; the last press counts.</p>
+      </div>
+      <button id="reset">Start again: same N, new threads</button>
+    </div>
+  </div>
+</div>
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id), TAU = Math.PI * 2;
+const C = { card: '#FCFCFD', grid: '#E3E7EE', ink: '#14213D', text: '#3E4A5C', muted: '#5B6577', red: '#D1293D', orange: '#EE8A2D', green: '#2E9E6B', amber: '#E8A317', grey: '#9AA4B4', font: "'Public Sans', system-ui, sans-serif" };
+const randN = () => 200 + Math.floor(Math.random() * 1801);  // every refresh gets its own N in [200, 2000]
+const pairs = () => N * (N - 1) / 2, pOf = L => L / pairs();
+const fmtP = v => v === 0 ? '0' : +v.toPrecision(3) + '';
+let showMore = false, view = 'table', sx, sy, svx, svy, sel = null, hitX, hitY;
+// one step of a spring layout in the unit square: short-range repulsion (grid-bucketed), springs on threads, weak pull to the centre
+function relax() {
+  const x = sx, y = sy, vx = svx, vy = svy, k = 0.9 / Math.sqrt(N), k2 = k * k, cut = 3 * k, cut2 = cut * cut, G = Math.max(1, Math.floor(1 / cut));
+  const head = new Int32Array(G * G).fill(-1), next = new Int32Array(N), cell = v => Math.min(G - 1, Math.max(0, Math.floor(v * G)));
+  for (let i = 0; i < N; i++) { const c = cell(y[i]) * G + cell(x[i]); next[i] = head[c]; head[c] = i; }
+  const fx = new Float64Array(N), fy = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const ci = cell(x[i]), cj = cell(y[i]);
+    for (let gy = Math.max(0, cj - 1); gy <= Math.min(G - 1, cj + 1); gy++) for (let gx = Math.max(0, ci - 1); gx <= Math.min(G - 1, ci + 1); gx++)
+      for (let j = head[gy * G + gx]; j >= 0; j = next[j]) { if (j <= i) continue; const dx = x[i] - x[j], dy = y[i] - y[j], d2 = dx * dx + dy * dy + 1e-9; if (d2 > cut2) continue; const f = 0.02 * k2 / d2; fx[i] += dx * f; fy[i] += dy * f; fx[j] -= dx * f; fy[j] -= dy * f; }
+  }
+  for (const [a, b] of edges) { const dx = x[a] - x[b], dy = y[a] - y[b], d = Math.sqrt(dx * dx + dy * dy) + 1e-9, f = 0.06 * (d - k) / d; fx[a] -= dx * f; fy[a] -= dy * f; fx[b] += dx * f; fy[b] += dy * f; }
+  for (let i = 0; i < N; i++) { fx[i] += (0.5 - x[i]) * 0.0015; fy[i] += (0.5 - y[i]) * 0.0015; vx[i] = (vx[i] + fx[i]) * 0.6; vy[i] = (vy[i] + fy[i]) * 0.6; x[i] = Math.min(0.99, Math.max(0.01, x[i] + vx[i])); y[i] = Math.min(0.99, Math.max(0.01, y[i] + vy[i])); }
+}
+let N = randN(), par, size, best, bestRoot, edges, seen, pos, trace, mark = null, auto = null, acc = 0;
+const find = a => { while (par[a] !== a) { par[a] = par[par[a]]; a = par[a]; } return a; };
+function setup(cv) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1), r = cv.getBoundingClientRect(), w = Math.max(10, r.width), h = Math.max(10, r.height);
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); return { ctx, w, h };
+}
+function reset() {
+  stopAuto(); par = Int32Array.from({ length: N }, (_, i) => i); size = new Int32Array(N).fill(1); best = 1; bestRoot = 0; edges = []; seen = new Set(); trace = [[0, 1 / N]]; mark = null; sel = null;
+  const g = Math.ceil(Math.sqrt(N)); pos = [];  // buttons scattered on a jittered grid
+  const cells = [...Array(g * g).keys()].sort(() => Math.random() - 0.5).slice(0, N);
+  for (const c of cells) pos.push([((c % g) + 0.2 + 0.6 * Math.random()) / g, (Math.floor(c / g) + 0.2 + 0.6 * Math.random()) / g]);
+  sx = Float64Array.from(pos, q => q[0]); sy = Float64Array.from(pos, q => q[1]); svx = new Float64Array(N); svy = new Float64Array(N);  // springs start from the table
+  $('res').hidden = true; $('nTop').textContent = `N = ${N}`; draw();
+}
+function add(n) {
+  const max = N * (N - 1) / 2;
+  for (let q = 0; q < n && edges.length < max; q++) {
+    let a, b, k; do { a = Math.floor(Math.random() * N); b = Math.floor(Math.random() * N); k = a < b ? a * N + b : b * N + a; } while (a === b || seen.has(k));
+    seen.add(k); edges.push([a, b]);
+    const x = find(a), y = find(b); if (x !== y) { par[x] = y; size[y] += size[x]; if (size[y] > best) { best = size[y]; bestRoot = y; } }
+    trace.push([pOf(edges.length), best / N]);
+  }
+  draw();
+}
+function draw() { drawNet(); readouts(); }
+// class of every button: 1 = biggest cluster, 2 / 3 = next two (only clusters of 2 or more, and only when switched on), 0 = the rest
+function ranks() {
+  const cls = new Uint8Array(N), R = find(bestRoot); let r2 = -1, r3 = -1;
+  if (showMore) for (let i = 0; i < N; i++) {
+    if (par[i] !== i || i === R || size[i] < 2) continue;
+    if (r2 < 0 || size[i] > size[r2]) { r3 = r2; r2 = i; } else if (r3 < 0 || size[i] > size[r3]) r3 = i;
+  }
+  for (let i = 0; i < N; i++) { const f = find(i); cls[i] = best > 1 && f === R ? 1 : f === r2 ? 2 : f === r3 ? 3 : 0; }
+  return { cls, s2: r2 < 0 ? 0 : size[r2], s3: r3 < 0 ? 0 : size[r3] };
+}
+const FILL = [null, C.red, C.orange, C.green], LINK = ['rgba(91,101,119,0.45)', 'rgba(209,41,61,0.6)', 'rgba(238,138,45,0.75)', 'rgba(46,158,107,0.75)'];
+function drawNet() {
+  const { ctx, w, h } = setup($('cv')), s = Math.min(w, h) - 20, ox = (w - s) / 2, oy = (h - s) / 2, sp = view === 'spring';
+  const X = i => ox + (sp ? sx[i] : pos[i][0]) * s, Y = i => oy + (sp ? sy[i] : pos[i][1]) * s, { cls } = ranks();
+  ctx.fillStyle = C.card; ctx.fillRect(0, 0, w, h);
+  const lw = N > 500 ? 0.6 : N > 50 ? 1.1 : 2;
+  ctx.lineWidth = lw;
+  for (let c = 0; c < 4; c++) { ctx.strokeStyle = LINK[c]; ctx.beginPath(); for (const [a, b] of edges) if (cls[a] === c) { ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); } ctx.stroke(); }
+  const r = N > 500 ? 2.4 : N > 50 ? 5 : 11;
+  for (let i = 0; i < N; i++) { const g = FILL[cls[i]]; ctx.fillStyle = g || C.card; ctx.strokeStyle = g || C.grey; ctx.lineWidth = N > 500 ? 1 : 2; ctx.beginPath(); ctx.arc(X(i), Y(i), r, 0, TAU); ctx.fill(); ctx.stroke(); }
+  hitX = X; hitY = Y;
+  if (sel == null) return;
+  // focus: dim everything, then redraw the clicked button, its threads and its neighbours on top
+  const nb = []; for (const [a, b] of edges) { if (a === sel) nb.push(b); else if (b === sel) nb.push(a); }
+  ctx.fillStyle = 'rgba(252,252,253,0.86)'; ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.6; ctx.beginPath(); for (const j of nb) { ctx.moveTo(X(sel), Y(sel)); ctx.lineTo(X(j), Y(j)); } ctx.stroke();
+  const rr = Math.max(r, 4);
+  for (const j of nb) { const g = FILL[cls[j]]; ctx.fillStyle = g || C.card; ctx.strokeStyle = g || C.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(X(j), Y(j), rr, 0, TAU); ctx.fill(); ctx.stroke(); }
+  ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(X(sel), Y(sel), rr + 2, 0, TAU); ctx.fill();
+  ctx.font = `600 14px ${C.font}`; ctx.textAlign = 'left'; ctx.fillStyle = C.ink; ctx.fillText(`${nb.length} neighbour${nb.length === 1 ? '' : 's'}`, 12, 22);
+  ctx.font = `12px ${C.font}`; ctx.fillStyle = C.muted; ctx.fillText('Move off the button to see the whole network', 12, 40);
+}
+function readouts() {
+  $('rL').textContent = edges.length; $('rK').textContent = fmtP(pOf(edges.length)); $('rS').textContent = `${best} · ${Math.round(100 * best / N)}%`;
+  if (showMore) { const { s2, s3 } = ranks(), f = v => v ? `${v} · ${Math.round(100 * v / N)}%` : '–'; $('r2').textContent = f(s2); $('r3').textContent = f(s3); }
+  chart();
+}
+function chart() {
+  const { ctx, w, h } = setup($('pl')), p = { l: 40, r: 10, t: 10, b: 26 }, last = trace[trace.length - 1][0];
+  // x-axis in p; range grows with the data, ticks at 1/2/5 × 10^k
+  const raw = Math.max(1.5 / (N - 1), last) / 4, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  const step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * mag, xmax = step * Math.max(4, Math.ceil(last / step - 1e-9));
+  const X = v => p.l + v / xmax * (w - p.l - p.r), Y = v => h - p.b - v * (h - p.t - p.b);
+  ctx.fillStyle = C.card; ctx.fillRect(0, 0, w, h); ctx.font = `12px ${C.font}`; ctx.strokeStyle = C.grid; ctx.fillStyle = C.muted; ctx.lineWidth = 1;
+  for (const v of [0, 0.5, 1]) { ctx.beginPath(); ctx.moveTo(p.l, Y(v)); ctx.lineTo(w - p.r, Y(v)); ctx.stroke(); ctx.textAlign = 'right'; ctx.fillText(`${v * 100}%`, p.l - 5, Y(v) + 4); }
+  const nt = Math.round(xmax / step), every = nt > 6 ? 2 : 1;
+  for (let i = 0; i <= nt; i += every) { const v = i * step; ctx.textAlign = i === nt ? 'right' : 'center'; ctx.fillText(i ? fmtP(v) : '0', i === nt ? w - p.r : X(v), h - p.b + 15); }
+  ctx.textAlign = 'right'; ctx.fillStyle = C.text; ctx.font = `italic 13px ${C.font}`; ctx.fillText('p', w - p.r, h - p.b - 5);
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(p.l, p.t); ctx.lineTo(p.l, h - p.b); ctx.lineTo(w - p.r, h - p.b); ctx.stroke();
+  if (mark != null) { ctx.strokeStyle = C.amber; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(X(mark), p.t); ctx.lineTo(X(mark), h - p.b); ctx.stroke(); ctx.setLineDash([]); }
+  ctx.strokeStyle = C.red; ctx.lineWidth = 2.5; ctx.beginPath(); trace.forEach(([a, b], i) => i ? ctx.lineTo(X(a), Y(b)) : ctx.moveTo(X(a), Y(b))); ctx.stroke();
+}
+function stopAuto() { clearInterval(auto); auto = null; $('auto').setAttribute('aria-pressed', 'false'); $('auto').textContent = 'Auto ▶'; }
+$('add1').onclick = () => add(1); $('add10').onclick = () => add(10); $('add100').onclick = () => add(100);
+$('auto').onclick = () => {
+  if (auto) return stopAuto();
+  $('auto').setAttribute('aria-pressed', 'true'); $('auto').textContent = 'Pause ❚❚';
+  auto = setInterval(() => { acc += N * 0.004; const n = Math.floor(acc); acc -= n; if (n) add(n); if (2 * edges.length / N >= 4) stopAuto(); }, 60);  // ⟨k⟩ rises by 0.008 per tick (same pace for every N); stops at ⟨k⟩ = 4 — ⟨k⟩ is never shown to students
+};
+$('took').onclick = () => { mark = pOf(edges.length); $('say').textContent = `“N = ${N}, it took off at p = ${fmtP(mark)}”`; $('res').hidden = false; chart(); };
+$('reset').onclick = reset;
+$('newNet').onclick = () => { N = randN(); reset(); };
+const setView = v => { view = v; $('vTable').setAttribute('aria-pressed', v === 'table'); $('vSpring').setAttribute('aria-pressed', v === 'spring'); drawNet(); };
+// mouse: hovering a button shows its neighbours, moving off clears; touch/pen: tap to show, tap again to clear
+const at = e => { if (!hitX) return null; const r = $('cv').getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top; let bi = null, bd = 14 * 14;
+  for (let i = 0; i < N; i++) { const dx = hitX(i) - mx, dy = hitY(i) - my, d = dx * dx + dy * dy; if (d < bd) { bd = d; bi = i; } } return bi; };
+const setSel = i => { if (i !== sel) { sel = i; drawNet(); } };
+$('cv').addEventListener('pointermove', e => { if (e.pointerType === 'mouse') setSel(at(e)); });
+$('cv').addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') setSel(null); });
+$('cv').addEventListener('click', e => { if (e.pointerType === 'mouse') return; const i = at(e); setSel(i === sel ? null : i); });
+const setMore = v => { showMore = v; $('cOff').setAttribute('aria-pressed', !v); $('cOn').setAttribute('aria-pressed', v); document.querySelectorAll('.more').forEach(e => e.hidden = !v); draw(); };
+$('cOff').onclick = () => setMore(false); $('cOn').onclick = () => setMore(true);
+$('vTable').onclick = () => setView('table'); $('vSpring').onclick = () => setView('spring');
+const loop = () => { if (view === 'spring' && !document.hidden) { relax(); drawNet(); } requestAnimationFrame(loop); };
+requestAnimationFrame(loop);
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(draw, 100); });
+reset();
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,222 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{float}
+\usepackage{enumitem}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{theorem}{Theorem}
+\newtheorem{remark}{Remark}
+
+\title{\textbf{Flying in Formation: Distributed Consensus Control\\on a Crazyflie 2.1 Brushless Swarm}}
+\author{COLD'26 Project Report --- Kinematic \& High-Fidelity MuJoCo Simulation}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report presents the mathematical formulation, algorithmic design, and dual-track simulation (2D idealized kinematics and 3D rigid-body MuJoCo physics) of a distributed consensus controller for a four-drone Crazyflie 2.1 Brushless swarm. Across four progressive tasks, we establish spectral graph guarantees for formation convergence, virtual-leader trajectory tracking with feedforward compensation, resilience to wind gusts and single-drone failures, and deadlock-free collision avoidance via soft repulsion, sideways nudging, and Hungarian slot assignment. Finally, we demonstrate the sim-to-real gap between kinematic models and 3D quadrotor inertia/tilt dynamics and provide a technical Q\&A for project defense.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ==============================================================================
+\section{Mathematical Foundations}
+% ==============================================================================
+
+\subsection{Graphs and the Graph Laplacian}
+Consider a team of $n = 4$ drones indexed by $\mathcal{V} = \{1, \dots, n\}$. Their local sensing or communication topology is modeled as an undirected, unweighted graph $\mathcal{G} = (\mathcal{V}, \mathcal{E})$, where $(i, j) \in \mathcal{E}$ if drones $i$ and $j$ exchange or measure relative positions.
+
+\begin{itemize}[noitemsep]
+    \item \textbf{Adjacency Matrix} $A \in \mathbb{R}^{n \times n}$: $a_{ij} = 1$ if $(i,j) \in \mathcal{E}$ and $0$ otherwise ($A = A^\top$).
+    \item \textbf{Degree Matrix} $D = \mathrm{diag}(d_1, \dots, d_n)$: $d_i = \sum_{j=1}^n a_{ij}$ is the number of neighbors of drone $i$.
+    \item \textbf{Graph Laplacian} $L = D - A$: For any state vector $x \in \mathbb{R}^n$,
+    \[
+        (Lx)_i = \sum_{j=1}^n a_{ij}(x_i - x_j).
+    \]
+\end{itemize}
+
+\begin{proposition}[Properties of the Undirected Laplacian]
+For any undirected graph $\mathcal{G}$, the Laplacian $L$ is symmetric and positive semi-definite ($x^\top L x = \frac{1}{2}\sum_{i,j} a_{ij}(x_i - x_j)^2 \ge 0$). Its eigenvalues are real and non-negative:
+\[
+    0 = \lambda_1 \le \lambda_2 \le \dots \le \lambda_n.
+\]
+Moreover, $L\mathbf{1} = \mathbf{0}$ (every row sums to zero), and $\lambda_2 > 0$ (the \emph{algebraic connectivity}) if and only if $\mathcal{G}$ is connected.
+\end{proposition}
+
+\subsection{Linear Systems, Sampling, and Time-Delay Stability}
+A continuous-time linear system $\dot{x} = Fx$ has solution $x(t) = \sum_i c_i e^{\lambda_i t} v_i$ and is asymptotically stable iff $\mathrm{Re}(\lambda_i) < 0$ for all eigenvalues $\lambda_i$ of $F$. When implemented on a digital computer with sampling period $\Delta t$ using forward Euler discretization,
+\[
+    x[m+1] = x[m] + \Delta t\, F x[m] = (I + \Delta t F)x[m], \qquad \mu_i = 1 + \Delta t \lambda_i.
+\]
+Discrete-time stability requires $|\mu_i| < 1$ for all $i$. For $F = -kL$ ($k > 0$), each non-zero mode satisfies $|1 - k \Delta t \lambda_i| < 1$, yielding the sampling stability bound governed by the largest Laplacian eigenvalue $\lambda_n$:
+\begin{equation}
+    0 < k \Delta t \lambda_n < 2 \iff k < \frac{2}{\Delta t \lambda_n}.
+\end{equation}
+In physical systems with communication or sensing delay $\tau > 0$, the error obeys $\dot{e}(t) = -kL e(t - \tau)$. Scalar delay analysis ($\dot{x}(t) = -a x(t - \tau)$) shows oscillation-free decay for $a\tau < 1/e \approx 0.37$ and instability above $\pi/2$, imposing the stricter practical gain limit:
+\begin{equation}
+    k \lambda_n \tau < \frac{\pi}{2} \iff k < \frac{\pi}{2 \lambda_n \tau}.
+\end{equation}
+
+\subsection{Displacement-Based Formation Consensus}
+Let $p_i \in \mathbb{R}^2$ be drone $i$'s position and $h_i \in \mathbb{R}^2$ its desired slot offset relative to the formation center (for a $1\text{ m}$ square, $H = [(-0.5,-0.5), (0.5,-0.5), (0.5,0.5), (-0.5,0.5)]^\top$). The displacement-based consensus law is:
+\begin{equation}
+    \dot{p}_i = -k \sum_{j \in \mathcal{N}_i} \big[(p_i - h_i) - (p_j - h_j)\big] = k \sum_{j \in \mathcal{N}_i} \big[(p_j - p_i) - (h_j - h_i)\big].
+\end{equation}
+Defining the formation error $e_i = p_i - h_i$, since $h_i$ is constant, $\dot{e}_i = \dot{p}_i$, giving $\dot{e} = -kLe$ independently along $x$ and $y$. Because $\mathbf{1}^\top \dot{e} = -k \mathbf{1}^\top L e = 0$, the average error $\bar{e}(t) = \frac{1}{n}\sum_{i=1}^n e_i(t)$ is invariant: the formation converges to the correct shape at rate $k\lambda_2$, centered at $\bar{e}(0)$ (the zero mode).
+
+\subsection{Virtual Leader Tracking and Feedforward Control}
+To translate the formation along a time-varying reference $p_0(t)$ with velocity $\dot{p}_0(t)$, let $b_i \in \{0, 1\}$ indicate whether drone $i$ observes the virtual leader, and $B = \mathrm{diag}(b_1, \dots, b_n)$. The leader-follower law with optional feedforward is:
+\begin{equation}
+    \dot{p}_i = \dot{p}_0(t) - k \sum_{j \in \mathcal{N}_i} \big[(p_i - h_i) - (p_j - h_j)\big] - k_0 b_i (p_i - p_0(t) - h_i).
+\end{equation}
+With $e_i = p_i - p_0(t) - h_i$, we have $\dot{e}_i = \dot{p}_i - \dot{p}_0(t)$, so:
+\begin{equation}
+    \dot{e} = -(kL + k_0 B) e.
+\end{equation}
+\begin{theorem}[Leader-Follower Convergence]
+If $\mathcal{G}$ is connected and $\sum_{i=1}^n b_i \ge 1$, then $kL + k_0 B$ is symmetric positive definite ($\lambda_{\min}(kL + k_0 B) > 0$). Hence $e(t) \to 0$ exponentially at rate $\lambda_{\min}(kL + k_0 B)$.
+\end{theorem}
+\noindent If the feedforward term $\dot{p}_0(t)$ is removed while the leader moves at constant velocity $v$, then $\dot{e} = -(kL + k_0 B)e - v\mathbf{1}$. Setting $\dot{e} = 0$ when all drones see the leader ($B = I$) gives $e_{\text{ss}} = -(kL + k_0 I)^{-1} v\mathbf{1} = -\frac{v}{k_0}\mathbf{1}$, i.e., a constant lag of $\|v\|/k_0$ behind the leader with zero shape distortion. When only one drone sees the leader, the remaining drones are dragged through $L$, increasing lag and distorting the shape.
+
+\subsection{Optimal Slot Assignment and Collision Avoidance}
+\paragraph{Hungarian Assignment:} Given arbitrary initial positions $p_i(0)$ and slots $s_j = \bar{p}(0) + h_j$, we minimize total squared travel distance $\min_\sigma \sum_{i=1}^n \|p_i(0) - s_{\sigma(i)}\|^2$ via the Hungarian algorithm (\texttt{linear\_sum\_assignment}), which yields non-crossing straight paths.
+\paragraph{Repulsion and Deadlock Resolution:} To prevent collisions within safety radius $r_s$, we add a pairwise soft repulsion term over all drones $j \neq i$ with $d_{ij} = \|p_i - p_j\| < r_s$:
+\begin{equation}
+    u_i^{\text{rep}} = \sum_{j : d_{ij} < r_s} (r_s - d_{ij}) \left( k_r \frac{p_i - p_j}{d_{ij}} + \alpha_{\text{nudge}} R_{90} \frac{p_i - p_j}{d_{ij}} \right), \qquad R_{90} = \begin{bmatrix} 0 & 1 \\ -1 & 0 \end{bmatrix}.
+\end{equation}
+Without the perpendicular nudge ($\alpha_{\text{nudge}} = 0$), symmetric head-on encounters (e.g., opposite-corner swaps) cause $u_i^{\text{form}} + u_i^{\text{rep}} = 0$ away from the goal, producing a deadlock. The $R_{90}$ nudge breaks symmetry so drones circle past each other.
+
+% ==============================================================================
+\section{High-Fidelity 3D Quadrotor Modeling (Crazyflie 2.1 Brushless)}
+% ==============================================================================
+
+To bridge idealized 2D single-integrator kinematics to physical hardware, we built a 4-drone 3D rigid-body simulation in \textbf{MuJoCo 3.17.0} (\texttt{mujoco\_sim/cf21\_brushless.py}) parameterized for the \textbf{Crazyflie 2.1 Brushless}:
+\begin{itemize}[noitemsep]
+    \item Mass $m = 0.035\text{ kg}$, arm length $L_{\text{arm}} = 0.046\text{ m}$ (X-configuration, $d = L_{\text{arm}}/\sqrt{2}$).
+    \item Principal inertia: $I_{xx} = I_{yy} = 1.66 \times 10^{-5}\text{ kg}\cdot\text{m}^2$, $I_{zz} = 2.93 \times 10^{-5}\text{ kg}\cdot\text{m}^2$.
+    \item 4 rotor actuators with yaw torque constant $k_{\text{yaw}} = 0.006$ and thrust limits $f_k \in [0, 0.25]\text{ N}$ ($\approx 2.9\times$ thrust-to-weight ratio).
+\end{itemize}
+
+The outer-loop consensus controller runs at $100\text{ Hz}$ ($\Delta t = 0.01\text{ s}$) and outputs desired horizontal velocities $v_{\text{des}, xy}$. A $500\text{ Hz}$ ($\Delta t_{\text{sim}} = 0.002\text{ s}$) cascaded inner-loop PID tracks $(v_{\text{des},xy}, z_{\text{des}} = 1.0\text{ m})$:
+\begin{align*}
+    a_{\text{des}, xy} &= k_{v}(v_{\text{des}, xy} - v_{xy}), &
+    a_{\text{des}, z} &= g + k_{pz}(z_{\text{des}} - z) - k_{vz} v_z, \\
+    \phi_{\text{des}} &= \mathrm{clip}(-a_{\text{des}, y}^{\text{body}} / g, -\theta_{\max}, \theta_{\max}), &
+    \theta_{\text{des}} &= \mathrm{clip}(a_{\text{des}, x}^{\text{body}} / g, -\theta_{\max}, \theta_{\max}), \\
+    T &= \frac{m \max(0, a_{\text{des}, z})}{\max(0.5, \cos\phi\cos\theta)}, &
+    \tau &= I \big(K_{p,\text{att}}(\eta_{\text{des}} - \eta) - K_{d,\text{att}}\omega\big),
+\end{align*}
+which is mapped to the four motors via the orthogonal X-configuration mixer.
+
+% ==============================================================================
+\section{Simulation Results Across Tasks 1--4}
+% ==============================================================================
+
+\subsection{Task 1: Graphs and Consensus Convergence}
+Table~\ref{tab:task1} summarizes the six connected 4-node graphs, their Laplacian spectra, fault tolerance, and agreement between predicted ($k\lambda_2$ with $k=1$) and measured exponential decay rates.
+
+\begin{table}[H]
+\centering
+\caption{Task 1 Laplacian spectrum, failure tolerance, and measured convergence rates ($k=1$).}
+\label{tab:task1}
+\begin{tabular}{@{}lcccccl@{}}
+\toprule
+Graph & Links & $\lambda_2$ & $\lambda_{\max}$ & Meas. Rate [1/s] & Pred. $t_{\times 1000}$ [s] & Disconnecting Failures \\
+\midrule
+\texttt{line}     & 3 & 0.586 & 3.414 & 0.588 & 11.79 & Drones 2, 3 \\
+\texttt{star}     & 3 & 1.000 & 4.000 & 1.005 & 6.91  & Drone 1 (hub) \\
+\texttt{paw}      & 4 & 1.000 & 4.000 & 1.005 & 6.91  & Drone 2 \\
+\texttt{ring}     & 4 & 2.000 & 4.000 & 2.020 & 3.45  & None \\
+\texttt{diamond}  & 5 & 2.000 & 4.000 & 2.020 & 3.45  & None \\
+\texttt{complete} & 6 & 4.000 & 4.000 & 4.082 & 1.73  & None \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.72\textwidth]{../Task_1/day1_joint.png}
+\caption{Task 1 formation error decay across all six connected 4-node graphs ($k=1$, seed 1).}
+\end{figure}
+
+In MuJoCo on the \texttt{ring} ($k=1.0$, $t_{\text{end}} = 12\text{ s}$), the 3D Crazyflie 2.1 Brushless swarm converged to a final 2D formation error of $0.000707\text{ m}$ ($<1\text{ mm}$) and cable error of $0.000687\text{ m}$, with maximum altitude deviation $|z - 1.0| = 0.0392\text{ m}$.
+
+\subsection{Task 2: Virtual Leader Tracking, Gusts, and Failures}
+Using the cosine carry from $A=(-1,-1)$ to $B=(1,1)$ over $T=15\text{ s}$ on the \texttt{ring}:
+\begin{itemize}[noitemsep]
+    \item \textbf{Feedforward effect (C3):} With feedforward ON, max lag is $0.000\text{ m}$ (all four) and $0.001\text{ m}$ (drone 1 only), with $0.000\text{ m}$ cable error. With feedforward OFF, max lag rises to $0.290\text{ m}$ (all four) and $1.128\text{ m}$ with $0.428\text{ m}$ cable error (drone 1 only).
+    \item \textbf{Gusts (C4):} Pushing drone 3 by $(0, 0.3)\text{ m}$ shifts the final formation center by $d/4 = (0, +0.075)\text{ m}$ on all graphs, with recovery times from $1.40\text{ s}$ (\texttt{complete}, \texttt{diamond}) to $7.94\text{ s}$ (\texttt{line}).
+    \item \textbf{Joint Carry J1 (Gust at $5\text{ s}$, Drone 1 Failure at $9\text{ s}$):} In kinematics, max cable error is $0.291\text{ m}$, final cable error is $0.0000\text{ m}$, and final center-to-$B$ offset is $0.044\text{ m}$. In MuJoCo, max cable error is $0.296\text{ m}$, final cable error is $0.0000\text{ m}$, and final center-to-$B$ offset is $0.138\text{ m}$, while failed CF1 drops to the floor ($z = 0.01\text{ m}$).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\textwidth]{../Task_2/day2_joint_J1.png}
+\caption{Task 2 Joint J1: carry on the \texttt{ring} with a gust on drone 3 at $5\text{ s}$ and drone 1 failure at $9\text{ s}$.}
+\end{figure}
+
+\subsection{Task 3: Collision Avoidance and Sim-to-Real Tuning}
+On the worst-case opposite-corner swap ($p_{\text{init}} = -H$) with $r_s = 0.5\text{ m}$ in 2D kinematics:
+\begin{itemize}[noitemsep]
+    \item \textbf{No avoidance ($k_r = 0$):} $d_{\min} = 0.004\text{ m}$ (collision at the origin).
+    \item \textbf{Repulsion only ($k_r = 8.0, \alpha_{\text{nudge}} = 0$):} $d_{\min} = 0.343\text{ m}$, but symmetric deadlock leaves final formation error at $1.8991\text{ m}$.
+    \item \textbf{Repulsion + sideways nudge ($k_r = 8.0, \alpha_{\text{nudge}} = 3.0$):} $d_{\min} = 0.347\text{ m}$ and converges to $0.0000\text{ m}$ error in $4.25\text{ s}$.
+\end{itemize}
+In MuJoCo, running the kinematic gains ($r_s = 0.5\text{ m}$, $v_{\max} = 1.5\text{ m/s}$) caused physical inertia/tilt lag to overshoot to $d_{\min} = 0.030\text{ m}$. Increasing the safety buffer to $r_s = 0.70\text{ m}$, $k_r = 12.0$, $\alpha_{\text{nudge}} = 6.0$, and $v_{\max} = 1.0\text{ m/s}$ yielded collision-free separation $d_{\min} = 0.277\text{ m}$ ($3\times$ the $92\text{ mm}$ Crazyflie diameter) and $0.00000\text{ m}$ final formation error.
+
+\subsection{Task 4: Full Integrated Trajectory Tracking}
+Combining \texttt{ring} consensus, redundant leader observation ($b = [1, 0, 1, 0]$), Hungarian slot assignment (\texttt{perm = [2, 3, 0, 1]}), figure-eight tracking ($T = 24\text{ s}$), collision avoidance, a lateral gust at $6\text{ s}$, and CF1 motor failure at $12\text{ s}$:
+\begin{itemize}[noitemsep]
+    \item \textbf{Kinematic:} $d_{\min} = 0.669\text{ m}$, final cable error $0.00037\text{ m}$, final leader tracking error $0.00136\text{ m}$.
+    \item \textbf{MuJoCo 3D:} $d_{\min} = 0.640\text{ m}$, final cable error $0.03063\text{ m}$, final leader tracking error $0.15029\text{ m}$, with CF1 grounded ($z = 0.01\text{ m}$) and CF2--CF4 completing the figure-eight.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.88\textwidth]{../mujoco_sim/day4_mujoco_integrated.png}
+\caption{Task 4 integrated 3D MuJoCo Crazyflie 2.1 Brushless simulation with figure-eight tracking, gust, and failure.}
+\end{figure}
+
+% ==============================================================================
+\section{Viva / Presentation Q\&A (Professor Questions)}
+% ==============================================================================
+
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Q: Why does displacement-based formation control converge to the correct shape anywhere in the room, and what determines its final position?} \\
+    \textbf{A:} The error dynamics $\dot{e} = -kLe$ has a zero eigenvalue $\lambda_1 = 0$ with eigenvector $\mathbf{1}$. Since $L$ is symmetric, $\mathbf{1}^\top \dot{e} = -k\mathbf{1}^\top L e = 0$, so the average error $\frac{1}{n}\sum_i (p_i - h_i)$ is conserved. All other modes decay as $e^{-k\lambda_i t}$, so the drones settle at their slots shifted by the initial average error.
+
+    \item \textbf{Q: How do $\lambda_2$ and $\lambda_{\max}$ of the Laplacian create a trade-off when designing the communication graph?} \\
+    \textbf{A:} $\lambda_2$ sets the slowest decay rate ($k\lambda_2$), so adding links increases $\lambda_2$ and speeds up convergence. However, adding links also increases $\lambda_{\max}$ (bounded by $2 d_{\max}$), which tightens both the discrete sampling limit ($k < \frac{2}{\Delta t \lambda_{\max}}$) and the time-delay stability limit ($k < \frac{\pi}{2 \lambda_{\max} \tau}$).
+
+    \item \textbf{Q: Why did the \texttt{ring} survive any single drone failure while the \texttt{star} and \texttt{line} did not?} \\
+    \textbf{A:} A graph tolerates any single vertex failure iff it is 2-vertex-connected. Deleting the hub of a \texttt{star} or an interior node of a \texttt{line} leaves the remaining 3 nodes disconnected ($\lambda_2 = 0$), whereas deleting any node of a \texttt{ring} leaves a connected 3-node path ($\lambda_2 = 1.0 > 0$).
+
+    \item \textbf{Q: What is the exact role of the feedforward term $\dot{p}_0(t)$ in the virtual-leader law?} \\
+    \textbf{A:} Without feedforward, drones only move once a position error builds up, causing a steady-state lag of $v/k_0$ (when all see the leader) and shape distortion (when only one sees the leader). Adding $\dot{p}_0(t)$ cancels the leader's velocity in $\dot{e} = \dot{p} - \dot{p}_0$, reducing the tracking error dynamics to $\dot{e} = -(kL + k_0 B)e \to 0$.
+
+    \item \textbf{Q: In Task 2 J1, drone 1 was the only drone seeing the leader and it failed at $t=9\text{ s}$. Why did the remaining three drones still reach $B$?} \\
+    \textbf{A:} Because the feedforward velocity $\dot{p}_0(t)$ is broadcast to all drones. Even after drone 1 failed and $B$ became zero for the survivors, $\dot{p}_0(t)$ continued moving the surviving 3-drone formation along the remaining path to $B$, though they could no longer correct any accumulated offset relative to $p_0(t)$. In Task 4, we fixed this by giving two opposite drones ($b = [1,0,1,0]$) leader visibility.
+
+    \item \textbf{Q: Why did pure soft repulsion fail on the opposite-corner swap, and how does the $R_{90}$ nudge fix it?} \\
+    \textbf{A:} In a symmetric swap, the formation attraction and radial repulsion are collinear and opposite along the diagonal, creating a local minimum where $u_i^{\text{form}} + u_i^{\text{rep}} = 0$ before reaching the goal. Adding a consistent perpendicular term $R_{90}(p_i - p_j)/d_{ij}$ breaks the radial symmetry so drones circulate around each other.
+
+    \item \textbf{Q: Why did $r_s = 0.5\text{ m}$ work in the kinematic simulator ($d_{\min} = 0.347\text{ m}$) but collide in MuJoCo ($d_{\min} = 0.030\text{ m}$)?} \\
+    \textbf{A:} The kinematic model assumes instantaneous velocity changes ($\dot{p} = u$). A physical Crazyflie must pitch/roll via its attitude loop to reverse momentum; that inertial and attitude lag acts like an effective delay, causing overshoot inside $r_s$. Raising $r_s$ to $0.70\text{ m}$ and capping $v_{\max}$ gave the attitude controller enough stopping distance ($d_{\min} = 0.277\text{ m}$).
+
+    \item \textbf{Q: Why minimize squared Euclidean distances in the Hungarian assignment instead of plain distances?} \\
+    \textbf{A:} By the triangle inequality and convexity of $\|\cdot\|^2$, minimizing $\sum_i \|p_i - s_{\sigma(i)}\|^2$ penalizes crossing paths more strongly than linear distances, producing non-crossing trajectories that reduce conflicts before collision avoidance even activates.
+
+    \item \textbf{Q: What physical effects of the Crazyflie 2.1 Brushless are still missing in the current MuJoCo model?} \\
+    \textbf{A:} While 6-DOF rigid-body inertia, brushless thrust-to-weight ($\approx 2.9\times$), and cascaded attitude/velocity PID are modeled, the current MJCF does not include motor spin-up lag, aerodynamic drag, inter-drone propeller downwash, or onboard EKF/UWB/Lighthouse measurement noise.
+
+    \item \textbf{Q: How would you deploy this exact controller onto physical Crazyflie 2.1 Brushless hardware?} \\
+    \textbf{A:} Using \textbf{Crazyswarm2} (ROS 2), each drone's onboard Kalman filter estimates its state via Lighthouse/motion capture. A central or distributed ROS 2 node evaluates the exact same \texttt{full\_swarm\_control} at $20\text{--}50\text{ Hz}$ and streams \texttt{cmdVelocityWorld} setpoints to the Crazyflie firmware's onboard Mellinger/PID attitude controller, keeping $k \le 1.5$ to respect radio latency $\tau$.
+\end{enumerate}
+
+\end{document}
